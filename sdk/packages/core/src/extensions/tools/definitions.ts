@@ -31,6 +31,7 @@ import {
 	getEditorSizeError,
 	getReadFileRangeError,
 	normalizeRunCommandsInput,
+	parsePositiveTimeoutMs,
 	TimeoutError,
 	withTimeout,
 } from "./helpers";
@@ -512,9 +513,11 @@ export function createShellTool(
 		shell?: string | (() => string);
 	} = {},
 ): AgentTool<unknown, ToolOperationResult[]> {
-	const timeoutMs = config.bashTimeoutMs ?? 30000;
+	const envTimeoutMs = parsePositiveTimeoutMs(process.env.CLINE_BASH_TIMEOUT_MS);
+	const configuredTimeoutMs = envTimeoutMs ?? config.bashTimeoutMs;
+	const timeoutMs = configuredTimeoutMs ?? 30000;
 	const timeoutSource =
-		config.bashTimeoutMs === undefined
+		configuredTimeoutMs === undefined
 			? "default_setting"
 			: "configured_setting";
 	const cwd = config.cwd ?? process.cwd();

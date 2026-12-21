@@ -17,7 +17,11 @@ import {
 	createSkillsTool,
 } from "./definitions";
 import { CommandExitError } from "./executors/bash";
-import { RUN_COMMAND_QUERY_PREVIEW_LIMIT, TimeoutError } from "./helpers";
+import {
+	RUN_COMMAND_QUERY_PREVIEW_LIMIT,
+	TimeoutError,
+	parsePositiveTimeoutMs,
+} from "./helpers";
 import { type EditFileInput, INPUT_ARG_CHAR_LIMIT } from "./schemas";
 import type { SkillsExecutorWithMetadata } from "./types";
 
@@ -2300,5 +2304,98 @@ describe("direct Agent question continuation", () => {
 				(message) => message.metadata?.displayRole === "system",
 			),
 		).toHaveLength(1);
+	});
+});
+
+describe("parsePositiveTimeoutMs", () => {
+	it("returns undefined when raw value is undefined", () => {
+		expect(parsePositiveTimeoutMs(undefined)).toBeUndefined();
+	});
+
+	it("returns undefined when raw value is empty or whitespace only", () => {
+		expect(parsePositiveTimeoutMs("")).toBeUndefined();
+		expect(parsePositiveTimeoutMs("   ")).toBeUndefined();
+	});
+
+	it("trims surrounding whitespace from the raw value", () => {
+		expect(parsePositiveTimeoutMs("  60000  ")).toBe(60000);
+	});
+
+	it("floors fractional values to whole milliseconds", () => {
+		expect(parsePositiveTimeoutMs("60000.9")).toBe(60000);
+	});
+
+	it("returns the parsed integer for a positive finite number", () => {
+		expect(parsePositiveTimeoutMs("30000")).toBe(30000);
+	});
+
+	it("returns undefined for non-finite values", () => {
+		expect(parsePositiveTimeoutMs("NaN")).toBeUndefined();
+		expect(parsePositiveTimeoutMs("Infinity")).toBeUndefined();
+		expect(parsePositiveTimeoutMs("1e999")).toBeUndefined();
+		expect(parsePositiveTimeoutMs("-0")).toBeUndefined();
+	});
+});
+
+describe("createShellTool CLINE_BASH_TIMEOUT_MS precedence", () => {
+	async function withEnvTimeout(
+		value: string | undefined,
+		fn: () => Promise<void> | void,
+	) {
+		const prev = process.env.CLINE_BASH_TIMEOUT_MS;
+		if (value === undefined) {
+			delete process.env.CLINE_BASH_TIMEOUT_MS;
+		} else {
+			process.env.CLINE_BASH_TIMEOUT_MS = value;
+		}
+		try {
+			await fn();
+		} finally {
+			if (prev === undefined) {
+				delete process.env.CLINE_BASH_TIMEOUT_MS;
+			} else {
+				process.env.CLINE_BASH_TIMEOUT_MS = prev;
+			}
+		}
+	}
+
+	it("uses CLINE_BASH_TIMEOUT_MS over config.bashTimeoutMs for execution timeouts", async () => {
+		await withEnvTimeout("80", async () => {
+			const execute = vi.fn(async (cmd: string | { command: string }) => {
+				const delayMs = typeof cmd === "string" && cmd.includes("slow") ? 200 : 10;
+				await new Promise((r) => setTimeout(r, delayMs));
+				return "ok";
+			});
+			const tool = createShellTool(execute, { bashTimeoutMs: 60_000 });
+			const ctx = { agentId: "a", conversationId: "c", iteration: 1 };
+
+			const fast = (await tool.execute({ commands: ["fast"] }, ctx)) as Array<{
+				success: boolean;
+			}>;
+			expect(fast[0]?.success).toBe(true);
+
+			const slow = (await tool.execute({ commands: ["slow"] }, ctx)) as Array<{
+				success: boolean;
+			}>;
+			expect(slow[0]?.success).toBe(false);
+		});
+	});
+
+	it("falls back to config.bashTimeoutMs when env is invalid or non-positive", async () => {
+		for (const bad of ["", "   ", "0", "-1", "NaN", "Infinity"]) {
+			await withEnvTimeout(bad, async () => {
+				const execute = vi.fn(async () => {
+					await new Promise((r) => setTimeout(r, 80));
+					return "ok";
+				});
+				const tool = createShellTool(execute, { bashTimeoutMs: 20 });
+				const res = (await tool.execute({ commands: ["slow"] }, {
+					agentId: "a",
+					conversationId: "c",
+					iteration: 1,
+				})) as Array<{ success: boolean }>;
+				expect(res[0]?.success).toBe(false);
+			});
+		}
 	});
 });

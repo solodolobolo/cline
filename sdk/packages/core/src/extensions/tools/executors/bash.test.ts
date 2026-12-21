@@ -1277,3 +1277,42 @@ describe("CommandSpawnError", () => {
 		expect((error as CommandSpawnError).missing).toBe("cwd");
 	});
 });
+
+describe("CLINE_BASH_TIMEOUT_MS env precedence in createShellExecutor", () => {
+	it("process-level env overrides the configured timeoutMs option", async () => {
+		process.env.CLINE_BASH_TIMEOUT_MS = "500";
+		const shell = createShellExecutor({ timeoutMs: 50 });
+		const output = await shell(
+			{ command: process.execPath, args: ["-e", "setTimeout(() => {}, 100); process.stdout.write('done')"] },
+			process.cwd(),
+			ctx,
+		);
+		expect(output.trim()).toBe("done");
+		delete process.env.CLINE_BASH_TIMEOUT_MS;
+	});
+
+	it("invalid env value falls back to options.timeoutMs", async () => {
+		process.env.CLINE_BASH_TIMEOUT_MS = "not-a-number";
+		const shell = createShellExecutor({ timeoutMs: 50 });
+		await expect(shell(longRunningCommand, process.cwd(), ctx)).rejects.toThrow("timed out");
+		delete process.env.CLINE_BASH_TIMEOUT_MS;
+	});
+
+	it("zero env value falls back to options.timeoutMs", async () => {
+		process.env.CLINE_BASH_TIMEOUT_MS = "0";
+		const shell = createShellExecutor({ timeoutMs: 50 });
+		await expect(shell(longRunningCommand, process.cwd(), ctx)).rejects.toThrow("timed out");
+		delete process.env.CLINE_BASH_TIMEOUT_MS;
+	});
+
+	it("missing env falls back to default 30000 ms", async () => {
+		delete process.env.CLINE_BASH_TIMEOUT_MS;
+		const shell = createShellExecutor();
+		const output = await shell(
+			{ command: process.execPath, args: ["-e", "process.stdout.write('hi')"] },
+			process.cwd(),
+			ctx,
+		);
+		expect(output.trim()).toBe("hi");
+	});
+});

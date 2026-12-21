@@ -28,7 +28,7 @@ import {
 	type ProcessStartTokenProbeResult,
 	probeProcessStartTokenAsync,
 } from "../../../runtime/process-start-token";
-import { TimeoutError } from "../helpers";
+import { TimeoutError, parsePositiveTimeoutMs } from "../helpers";
 import type { ShellExecutor } from "../types";
 import {
 	MAX_COMMAND_OUTPUT_CHARS,
@@ -1135,12 +1135,14 @@ export function createShellExecutor(
 ): ShellExecutor {
 	const {
 		shell = getDefaultShell(process.platform),
-		timeoutMs = 30000,
 		env = {},
 		combineOutput = true,
 		executionController,
 		processStartTokenProbe = probeProcessStartTokenAsync,
 	} = options;
+
+	const envTimeoutMs = parsePositiveTimeoutMs(process.env.CLINE_BASH_TIMEOUT_MS);
+	const timeoutMs = envTimeoutMs ?? options.timeoutMs ?? 30000;
 	const detachedLogRetentionMs = resolveDetachedLogRetentionMs(
 		options.detachedLogRetentionMs,
 	);
