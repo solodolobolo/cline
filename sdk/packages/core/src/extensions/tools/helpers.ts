@@ -222,3 +222,11 @@ export function formatRunCommandQueryPreview(
 	const truncatedChars = rendered.length - RUN_COMMAND_QUERY_PREVIEW_LIMIT;
 	return `${rendered.slice(0, RUN_COMMAND_QUERY_PREVIEW_LIMIT)} ... [command truncated: ${truncatedChars} more chars; full command is in the tool call input]`;
 }
+
+export function parsePositiveTimeoutMs(raw: string | undefined): number | undefined {
+	const value = raw?.trim();
+	if (!value) return undefined;
+	const parsed = Number(value);
+	if (!Number.isFinite(parsed) || parsed <= 0) return undefined;
+	return Math.floor(parsed);
+}
