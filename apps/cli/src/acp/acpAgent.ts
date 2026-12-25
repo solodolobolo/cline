@@ -440,8 +440,7 @@ export class AcpAgent implements Agent {
 		if (!session) {
 			throw new Error(`unknown session: ${params.sessionId}`);
 		}
-		session.currentMode = params.modeId;
-		sendCurrentModeUpdate(this.conn, params.sessionId, params.modeId);
+		await this.applySessionMode(session, params.modeId);
 		return {};
 	}
 
@@ -548,8 +547,7 @@ export class AcpAgent implements Agent {
 						`Invalid mode: ${value} (must be "plan" or "act")`,
 					);
 				}
-				session.currentMode = value;
-				sendCurrentModeUpdate(this.conn, params.sessionId, value);
+				await this.applySessionMode(session, value);
 				break;
 			}
 
@@ -692,10 +690,33 @@ export class AcpAgent implements Agent {
 	}
 
 	/**
+	 * Record a mode change and make it take effect on the live session.
+	 *
+	 * The mode is baked into the core session when its manager starts (system
+	 * prompt, tool preset — plan mode disables the editor and registers the
+	 * plan-mode command guard — and the `<user_input mode="...">` wrapper), and
+	 * the core has no in-place mode update. Tear the manager down like a
+	 * provider switch does so the next prompt() rebuilds it with the new mode;
+	 * without this a toggle on an already-started session only echoed
+	 * `current_mode_update` and the session kept running in the old mode.
+	 */
+	private async applySessionMode(
+		session: SessionState,
+		mode: "plan" | "act",
+	): Promise<void> {
+		session.currentMode = mode;
+		sendCurrentModeUpdate(this.conn, session.id, mode);
+		await this.teardownSessionManager(session, "mode_change");
+	}
+
+	/**
 	 * Tear down the current session manager, preserving conversation messages
 	 * so they can be replayed into a new session manager.
 	 */
-	private async teardownSessionManager(session: SessionState): Promise<void> {
+	private async teardownSessionManager(
+		session: SessionState,
+		reason = "provider_change",
+	): Promise<void> {
 		if (!session.sessionManager) {
 			return;
 		}
@@ -718,7 +739,7 @@ export class AcpAgent implements Agent {
 				.abort(session.activeSessionId)
 				.catch(() => {});
 		}
-		await session.sessionManager.dispose("provider_change").catch(() => {});
+		await session.sessionManager.dispose(reason).catch(() => {});
 		session.sessionManager = undefined;
 		session.activeSessionId = undefined;
 	}
