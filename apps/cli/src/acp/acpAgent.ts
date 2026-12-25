@@ -342,7 +342,8 @@ export class AcpAgent implements Agent {
 		}
 
 		const promptText = extractTextFromContentBlocks(params.prompt);
-		if (!promptText) {
+		const userImages = extractImageDataUrls(params.prompt);
+		if (!promptText && userImages.length === 0) {
 			return { stopReason: "end_turn" };
 		}
 
@@ -385,6 +386,7 @@ export class AcpAgent implements Agent {
 			const result = await sessionManager.send({
 				sessionId: activeSessionId,
 				prompt: promptText,
+				...(userImages.length > 0 ? { userImages } : {}),
 			});
 
 			if (result) {
@@ -960,6 +962,20 @@ function extractTextFromContentBlocks(blocks: ContentBlock[]): string {
 		.filter((b): b is ContentBlock & { type: "text" } => b.type === "text")
 		.map((b) => b.text)
 		.join("\n");
+}
+
+// ACP image blocks carry base64 data + mimeType; the core session manager
+// takes userImages as data URLs (the same shape the CLI TUI and hub pass).
+function extractImageDataUrls(blocks: ContentBlock[] = []): string[] {
+	const images: string[] = [];
+	for (const block of blocks) {
+		if (block.type !== "image") continue;
+		const data = typeof block.data === "string" ? block.data : "";
+		if (!data) continue;
+		const mimeType = block.mimeType || "image/png";
+		images.push(`data:${mimeType};base64,${data}`);
+	}
+	return images;
 }
 
 function mapFinishReason(reason: string): StopReason {
