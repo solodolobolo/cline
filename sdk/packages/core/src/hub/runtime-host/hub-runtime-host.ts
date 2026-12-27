@@ -1495,6 +1495,10 @@ export class HubRuntimeHost implements RuntimeHost {
 		return { updated: reply.ok };
 	}
 
+	async updateSessionModel(sessionId: string, modelId: string): Promise<void> {
+		await this.updateSessionConnection(sessionId, { modelId });
+	}
+
 	async updateSessionConnection(
 		sessionId: string,
 		updates: SessionConnectionUpdate,
