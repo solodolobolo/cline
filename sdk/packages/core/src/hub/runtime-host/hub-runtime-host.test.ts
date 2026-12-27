@@ -2195,3 +2195,27 @@ describe("HubRuntimeHost MCP Apps commands", () => {
 		).rejects.toThrow("cannot be called by an app");
 	});
 });
+
+describe("HubRuntimeHost model updates", () => {
+	beforeEach(() => {
+		commandMock.mockReset();
+	});
+
+	it("forwards updateSessionModel through session.update_connection", async () => {
+		commandMock.mockResolvedValue({ ok: true, payload: { updated: true } });
+
+		const { HubRuntimeHost } = await import("./hub-runtime-host");
+		const host = new HubRuntimeHost({ url: "ws://127.0.0.1:25463/hub" });
+
+		await host.updateSessionModel("sess-1", "anthropic/claude-sonnet-4");
+
+		expect(commandMock).toHaveBeenCalledWith(
+			"session.update_connection",
+			{
+				sessionId: "sess-1",
+				updates: { modelId: "anthropic/claude-sonnet-4" },
+			},
+			"sess-1",
+		);
+	});
+});
