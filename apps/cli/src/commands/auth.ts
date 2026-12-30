@@ -127,17 +127,33 @@ export function parseAuthCommandArgs(args: string[]): ParsedAuthCommandArgs {
 
 async function loadProviderCatalog(
 	providerSettingsManager: ProviderSettingsManager,
-): Promise<Array<{ id: string; name: string }>> {
+): Promise<Array<{ id: string; name: string; apiKeyOptional: boolean }>> {
 	await ensureCustomProvidersLoaded(providerSettingsManager);
 	const catalog = await listLocalProviders(providerSettingsManager);
 	return catalog.providers
 		.map((provider) => ({
 			id: provider.id.trim(),
 			name: provider.name.trim() || provider.id.trim(),
+			apiKeyOptional: provider.auth?.apiKeyOptional === true,
 		}))
 		.filter((provider) => provider.id.length > 0)
 		.sort((a, b) => a.id.localeCompare(b.id));
 }
+
+// Providers whose base URL is user-editable (a local server or a self-hosted
+// gateway), matching EDITABLE_BASE_URL_PROVIDER_IDS in
+// services/providers/provider-config-fields.ts.
+const BASE_URL_EDITABLE_PROVIDERS = new Set([
+	BUILT_IN_PROVIDER.OPENAI_COMPATIBLE,
+	BUILT_IN_PROVIDER.OPENAI_NATIVE,
+	"ollama",
+	"lmstudio",
+	"litellm",
+]);
+
+// Local providers that discover their models from the server itself
+// (http://<host>/api/tags, /v1/models): a model id is not known up front.
+const DYNAMIC_MODEL_PROVIDERS = new Set(["ollama", "lmstudio"]);
 
 async function ensureQuickSetupInputValid(
 	input: AuthQuickSetupInput,
@@ -145,21 +161,23 @@ async function ensureQuickSetupInputValid(
 ): Promise<string | undefined> {
 	const normalizedProvider = normalizeProviderId(input.provider);
 	const providerCatalog = await loadProviderCatalog(providerSettingsManager);
-	if (!providerCatalog.some((provider) => provider.id === normalizedProvider)) {
+	const provider = providerCatalog.find(
+		(entry) => entry.id === normalizedProvider,
+	);
+	if (!provider) {
 		return `invalid provider "${input.provider}"`;
 	}
-	if (!input.apikey.trim()) {
+	if (!input.apikey.trim() && !provider.apiKeyOptional) {
 		return "auth quick setup requires --apikey <key>";
 	}
-	if (!input.modelid.trim()) {
+	if (!input.modelid.trim() && !DYNAMIC_MODEL_PROVIDERS.has(normalizedProvider)) {
 		return "auth quick setup requires --modelid <id>";
 	}
 	if (
 		input.baseurl?.trim() &&
-		normalizedProvider !== BUILT_IN_PROVIDER.OPENAI_COMPATIBLE &&
-		normalizedProvider !== BUILT_IN_PROVIDER.OPENAI_NATIVE
+		!BASE_URL_EDITABLE_PROVIDERS.has(normalizedProvider)
 	) {
-		return "base URL is only supported for OpenAI and OpenAI-compatible providers";
+		return "base URL is only supported for OpenAI, OpenAI-compatible and local providers";
 	}
 	if (
 		input.azureApiVersion?.trim() &&
@@ -186,9 +204,11 @@ function saveQuickAuthProviderSettings(input: {
 			provider: input.providerId as ProviderSettings["provider"],
 		}),
 		provider: input.providerId as ProviderSettings["provider"],
-		apiKey: input.apikey,
-		model: input.modelid,
 	};
+	// A local provider (e.g. ollama) needs neither a key nor a model up front:
+	// keep whatever was saved before when the flags are empty.
+	if (input.apikey) nextSettings.apiKey = input.apikey;
+	if (input.modelid) nextSettings.model = input.modelid;
 	if (input.baseurl?.trim()) {
 		nextSettings.baseUrl = input.baseurl.trim();
 	}
@@ -317,7 +337,9 @@ async function runQuickAuthSetup(input: AuthCommandInput): Promise<number> {
 		azureApiVersion,
 	});
 	input.io.writeln(
-		`${c.green}Provider configured:${c.reset} ${c.cyan}${providerId}${c.reset} (${modelid})`,
+		`${c.green}Provider configured:${c.reset} ${c.cyan}${providerId}${c.reset}${
+			modelid ? ` (${modelid})` : ""
+		}`,
 	);
 	return 0;
 }
