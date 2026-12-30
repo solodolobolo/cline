@@ -616,6 +616,21 @@ export async function runCli(): Promise<void> {
 			});
 		});
 
+	const providersCmd = program
+		.command("providers")
+		.description("List the providers the CLI can configure with their config fields")
+		.option("--json", "Output as JSON")
+		.option("--config <dir>", "configuration directory")
+		.action(async () => {
+			const opts = providersCmd.opts<{ json?: boolean }>();
+			const { runProvidersCommand } = await import("./commands/providers");
+			ctx.exitCode = await runProvidersCommand({
+				providerSettingsManager: await createProviderSettingsManager(),
+				outputMode: program.opts().json || opts.json ? "json" : "text",
+				io,
+			});
+		});
+
 	program
 		.command("hook")
 		.description("Handle a hook payload from stdin")
