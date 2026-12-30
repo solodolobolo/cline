@@ -586,6 +586,18 @@ export class AcpAgent implements Agent {
 	async authenticate(
 		params: AuthenticateRequest,
 	): Promise<AuthenticateResponse | undefined> {
+		// BYOK/local provider: the client may hand the provider key over in the
+		// ACP `_meta` envelope (a top-level `apiKey` would be stripped by the
+		// SDK's zod validation of the request). Any provider id is accepted
+		// when a key comes with it; the key is kept in memory (authResult) and
+		// never persisted.
+		const meta = (params as { _meta?: Record<string, unknown> })._meta || {};
+		const byokKey = typeof meta.apiKey === "string" ? meta.apiKey.trim() : "";
+		if (!isAcpAuthMethodId(params.methodId) && byokKey) {
+			this.authResult = { providerId: params.methodId, apiKey: byokKey };
+			return {};
+		}
+
 		if (!isAcpAuthMethodId(params.methodId)) {
 			throw RequestError.invalidParams(
 				undefined,
