@@ -124,3 +124,61 @@ describe("AcpAgent.isSessionReady", () => {
 		);
 	});
 });
+
+describe("AcpAgent.authenticate with a BYOK provider", () => {
+	beforeEach(() => {
+		for (const key of ENV_KEYS) {
+			savedEnv.set(key, process.env[key]);
+			delete process.env[key];
+		}
+	});
+
+	afterEach(() => {
+		for (const key of ENV_KEYS) {
+			const value = savedEnv.get(key);
+			if (value === undefined) {
+				delete process.env[key];
+			} else {
+				process.env[key] = value;
+			}
+		}
+		savedEnv.clear();
+	});
+
+	it("accepts a provider id with the key in _meta and starts the session", async () => {
+		// No providers.json (the container: the agent cannot read it) and no
+		// CLINE_API_KEY env — only the ACP authenticate request carries the key.
+		process.env.CLINE_PROVIDER_SETTINGS_PATH = path.join(
+			mkdtempSync(path.join(tmpdir(), "acp-session-auth-")),
+			"nope",
+			"providers.json",
+		);
+		process.env.CLINE_PROVIDER = "openrouter";
+
+		const agent = newAgent();
+		expect(() => agent.isSessionReady()).toThrow(
+			/Call authenticate before starting a session/,
+		);
+
+		await expect(
+			agent.authenticate({
+				methodId: "openrouter",
+				_meta: { apiKey: "sk-or-test" },
+			} as never),
+		).resolves.toEqual({});
+		expect(() => agent.isSessionReady()).not.toThrow();
+	});
+
+	it("still rejects a provider id with no key in _meta", async () => {
+		process.env.CLINE_PROVIDER_SETTINGS_PATH = path.join(
+			mkdtempSync(path.join(tmpdir(), "acp-session-auth-")),
+			"nope",
+			"providers.json",
+		);
+
+		const agent = newAgent();
+		await expect(
+			agent.authenticate({ methodId: "openrouter" } as never),
+		).rejects.toThrow(/Unsupported auth method: openrouter/);
+	});
+});
