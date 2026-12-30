@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { ProviderSettingsManager } from "@cline/core";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	getPersistedProviderApiKey,
 	normalizeAuthProviderId,
@@ -14,9 +14,19 @@ const mockStage = vi.hoisted(() => ({
 	value: undefined as string | undefined,
 }));
 const mockLogin = vi.hoisted(() => vi.fn(async () => ({ auth: {} })));
+const mockCatalog = vi.hoisted(() => ({
+	providers: [] as Array<{ id: string; name: string; auth?: { apiKeyOptional?: boolean } }>,
+}));
 vi.mock("@cline/core", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@cline/core")>()),
 	loginAndSaveProviderOAuthCredentials: mockLogin,
+	ensureCustomProvidersLoaded: vi.fn(async () => {}),
+}));
+vi.mock("../utils/provider-catalog", () => ({
+	listLocalProviders: vi.fn(async () => ({
+		providers: mockCatalog.providers,
+		settingsPath: "/tmp/providers.json",
+	})),
 }));
 vi.mock("../utils/telemetry", () => ({ identifyTelemetryAccount: () => {} }));
 vi.mock("../utils/feature-flags", () => ({
@@ -199,5 +209,82 @@ if (typeof runtime.OnboardingView !== "function") throw new Error("missing Onboa
 		expect(result.error).toBeUndefined();
 		expect(result.stderr).toBe("");
 		expect(result.status).toBe(0);
+	});
+});
+
+describe("runAuthCommand quick setup for local providers", () => {
+	const saveProviderSettings = vi.fn();
+	const manager = {
+		saveProviderSettings,
+		getProviderSettings: () => undefined,
+	} as unknown as ProviderSettingsManager;
+
+	beforeEach(() => {
+		saveProviderSettings.mockClear();
+		mockCatalog.providers = [
+			{ id: "ollama", name: "Ollama", auth: { apiKeyOptional: true } },
+			{ id: "lmstudio", name: "LM Studio", auth: { apiKeyOptional: true } },
+			{ id: "anthropic", name: "Anthropic" },
+			{ id: "openai-compatible", name: "OpenAI Compatible", auth: { apiKeyOptional: true } },
+		];
+	});
+
+	function io() {
+		const out: string[] = [];
+		const err: string[] = [];
+		return {
+			io: {
+				writeln: (t?: string) => {
+					out.push(t ?? "");
+				},
+				writeErr: (t?: string) => {
+					err.push(t ?? "");
+				},
+			},
+			out,
+			err,
+		};
+	}
+
+	it("accepts ollama with a base URL and no API key or model", async () => {
+		const { io: sink, out, err } = io();
+		const code = await runAuthCommand({
+			providerSettingsManager: manager,
+			io: sink,
+			explicitProvider: "ollama",
+			baseurl: "http://ollama:11434",
+		});
+		expect(code).toBe(0);
+		expect(err).toEqual([]);
+		expect(out.join("\n")).toContain("Provider configured");
+		expect(saveProviderSettings).toHaveBeenCalledWith(
+			expect.objectContaining({ provider: "ollama", baseUrl: "http://ollama:11434" }),
+		);
+	});
+
+	it("still rejects a base URL for a cloud provider", async () => {
+		const { io: sink, err } = io();
+		const code = await runAuthCommand({
+			providerSettingsManager: manager,
+			io: sink,
+			explicitProvider: "anthropic",
+			apikey: "key",
+			modelid: "claude",
+			baseurl: "https://example.com",
+		});
+		expect(code).toBe(1);
+		expect(err.join("\n")).toContain("base URL is only supported");
+	});
+
+	it("still requires an API key for a key-gated provider", async () => {
+		const { io: sink, err } = io();
+		const code = await runAuthCommand({
+			providerSettingsManager: manager,
+			io: sink,
+			explicitProvider: "anthropic",
+			modelid: "claude",
+		});
+		expect(code).toBe(1);
+		expect(err.join("\n")).toContain("requires --apikey");
 	});
 });
