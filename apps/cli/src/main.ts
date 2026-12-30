@@ -631,6 +631,23 @@ export async function runCli(): Promise<void> {
 			});
 		});
 
+	const modelsCmd = program
+		.command("models")
+		.description("List the models a configured provider offers")
+		.requiredOption("-p, --provider <id>", "Provider ID")
+		.option("--json", "Output as JSON")
+		.option("--config <dir>", "configuration directory")
+		.action(async () => {
+			const opts = modelsCmd.opts<{ provider: string; json?: boolean }>();
+			const { runModelsCommand } = await import("./commands/models");
+			ctx.exitCode = await runModelsCommand({
+				providerSettingsManager: await createProviderSettingsManager(),
+				providerId: opts.provider,
+				outputMode: program.opts().json || opts.json ? "json" : "text",
+				io,
+			});
+		});
+
 	program
 		.command("hook")
 		.description("Handle a hook payload from stdin")
