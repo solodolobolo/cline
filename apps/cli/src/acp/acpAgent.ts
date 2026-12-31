@@ -30,6 +30,7 @@ import {
 	Llms,
 	ProviderSettingsManager,
 	SessionSource,
+	type SessionMcpServer,
 } from "@cline/core";
 import { isLikelyAuthError, type MessageWithMetadata } from "@cline/shared";
 import { getPersistedProviderApiKey } from "../commands/auth";
@@ -871,6 +872,9 @@ export class AcpAgent implements Agent {
 			enableSpawnAgent: true,
 			enableAgentTeams: false,
 			enableTools: true,
+			// The ACP session/new `mcpServers` param, as session-scoped MCP
+			// servers. Leaving it undefined keeps the settings-file behaviour.
+			sessionMcpServers: toSessionMcpServers(session.mcpServers),
 			cwd,
 			workspaceRoot,
 			extensionContext: {
@@ -1003,4 +1007,55 @@ function mapFinishReason(reason: string): StopReason {
 		default:
 			return "end_turn";
 	}
+}
+
+// The ACP session/new `mcpServers` items (stdio: {name, command, args, env,
+// cwd}; http/sse: {type, name, url, headers}) as the core's SessionMcpServer.
+// Returns undefined when the host sent no list, so the settings file stays the
+// default.
+// ACP sends headers/env as [{name, value}]; the core's SessionMcpServer takes
+// records. Accepts either shape (a record passes through, an array is folded).
+function toNameValueRecord(value: unknown): Record<string, string> | undefined {
+	if (Array.isArray(value)) {
+		const out: Record<string, string> = {};
+		for (const item of value) {
+			if (!item || typeof item !== "object") continue;
+			const entry = item as { name?: unknown; value?: unknown };
+			if (typeof entry.name !== "string" || !entry.name) continue;
+			out[entry.name] = typeof entry.value === "string" ? entry.value : String(entry.value ?? "");
+		}
+		return Object.keys(out).length > 0 ? out : undefined;
+	}
+	if (value && typeof value === "object") {
+		return value as Record<string, string>;
+	}
+	return undefined;
+}
+
+function toSessionMcpServers(
+	servers: NewSessionRequest["mcpServers"],
+): SessionMcpServer[] | undefined {
+	if (!Array.isArray(servers)) return undefined;
+	const out: SessionMcpServer[] = [];
+	for (const server of servers) {
+		if (!server || typeof server !== "object") continue;
+		const raw = server as Record<string, unknown>;
+		const name = typeof raw.name === "string" ? raw.name.trim() : "";
+		if (!name) continue;
+		const type =
+			raw.type === "http" || raw.type === "sse" ? "http" : raw.type === "stdio" ? "stdio" : undefined;
+		const env = toNameValueRecord(raw.env);
+		const headers = toNameValueRecord(raw.headers);
+		out.push({
+			name,
+			...(type ? { type } : {}),
+			...(typeof raw.url === "string" ? { url: raw.url } : {}),
+			...(typeof raw.command === "string" ? { command: raw.command } : {}),
+			...(Array.isArray(raw.args) ? { args: raw.args.filter((a): a is string => typeof a === "string") } : {}),
+			...(typeof raw.cwd === "string" ? { cwd: raw.cwd } : {}),
+			...(env ? { env } : {}),
+			...(headers ? { headers } : {}),
+		});
+	}
+	return out;
 }
