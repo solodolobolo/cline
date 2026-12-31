@@ -1163,6 +1163,24 @@ export class LocalRuntimeHost implements RuntimeHost {
 				latest.provider = active.config.providerId;
 			});
 		}
+		// A resumed session started with a different set of MCP servers (the
+		// host sent session/load mcpServers, e.g. a per-session MCP toggle):
+		// record them, so the next load resumes with the same list.
+		if (
+			resumedArtifacts &&
+			JSON.stringify(resumedArtifacts.manifest.metadata?.mcpServers ?? null) !==
+				JSON.stringify(active.config.sessionMcpServers ?? null)
+		) {
+			await this.persistSessionMetadata(sessionId, (current) => {
+				const next = { ...(current ?? {}) };
+				if (active.config.sessionMcpServers === undefined) {
+					delete next.mcpServers;
+				} else {
+					next.mcpServers = active.config.sessionMcpServers;
+				}
+				return next;
+			});
+		}
 		// Sessions seeded with history (mode-switch restarts, forks, missing-
 		// session recovery) must be durable immediately. Lazy persistence
 		// otherwise keeps the seed memory-only until the first completed turn,
