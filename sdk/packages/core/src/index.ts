@@ -1192,6 +1192,7 @@ export type {
 	CoreModelConfig,
 	CoreRuntimeFeatures,
 	CoreSessionConfig,
+	SessionMcpServer,
 } from "./types/config";
 export type {
 	CoreSessionEvent,

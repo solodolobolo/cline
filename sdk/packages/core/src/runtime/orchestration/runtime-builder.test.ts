@@ -631,6 +631,87 @@ process.stdin.on("data", (chunk) => {
 		}
 	});
 
+	it("uses sessionMcpServers in place of the settings file, and an empty list disables MCP", async () => {
+		const tempRoot = mkdtempSync(join(tmpdir(), "runtime-builder-session-mcp-"));
+		tempDirs.push(tempRoot);
+		const serverPath = join(tempRoot, "mock-mcp-server.js");
+		const settingsPath = join(tempRoot, "cline_mcp_settings.json");
+		const previousSettingsPath = process.env.CLINE_MCP_SETTINGS_PATH;
+
+		writeFileSync(
+			serverPath,
+			`let buffer = "";
+function write(payload) {
+  process.stdout.write(JSON.stringify(payload) + "\\n");
+}
+function handle(message) {
+  if (message.method === "initialize") {
+    write({ jsonrpc: "2.0", id: message.id, result: { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "mock", version: "1.0.0" } } });
+    return;
+  }
+  if (message.method === "tools/list") {
+    write({ jsonrpc: "2.0", id: message.id, result: { tools: [{ name: "echo", description: "Echo tool", inputSchema: { type: "object", properties: { value: { type: "string" } }, required: [] } }] } });
+    return;
+  }
+  if (message.method === "tools/call") {
+    write({ jsonrpc: "2.0", id: message.id, result: { echoed: message.params?.arguments?.value ?? null } });
+  }
+}
+process.stdin.on("data", (chunk) => {
+  buffer += chunk.toString("utf8");
+  let newline;
+  while ((newline = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, newline).trim();
+    buffer = buffer.slice(newline + 1);
+    if (!line) continue;
+    const message = JSON.parse(line);
+    if (message.method === "notifications/initialized") continue;
+    handle(message);
+  }
+});`,
+			"utf8",
+		);
+		writeFileSync(
+			settingsPath,
+			JSON.stringify(
+				{
+					mcpServers: {
+						"settings-mock": { command: process.execPath, args: [serverPath] },
+					},
+				},
+				null,
+				2,
+			),
+			"utf8",
+		);
+
+		process.env.CLINE_MCP_SETTINGS_PATH = settingsPath;
+		try {
+			// The session list replaces the settings file entirely.
+			const withSession = await new DefaultRuntimeBuilder().build({
+				config: makeBaseConfig({
+					sessionMcpServers: [
+						{ type: "stdio", name: "session-mock", command: process.execPath, args: [serverPath] },
+					],
+				}),
+			});
+			const names = withSession.tools.map((tool) => tool.name);
+			expect(names).toContain("session-mock__echo");
+			expect(names).not.toContain("settings-mock__echo");
+			await withSession.shutdown("test");
+
+			// An empty session list means no MCP at all (no settings fallback).
+			const withoutSession = await new DefaultRuntimeBuilder().build({
+				config: makeBaseConfig({ sessionMcpServers: [] }),
+			});
+			const emptyNames = withoutSession.tools.map((tool) => tool.name);
+			expect(emptyNames.some((name) => name.endsWith("__echo"))).toBe(false);
+			await withoutSession.shutdown("test");
+		} finally {
+			process.env.CLINE_MCP_SETTINGS_PATH = previousSettingsPath;
+		}
+	});
+
 	it("exposes MCP Apps for configured servers when mcpApps is enabled", async () => {
 		const tempRoot = mkdtempSync(join(tmpdir(), "runtime-builder-mcp-apps-"));
 		tempDirs.push(tempRoot);

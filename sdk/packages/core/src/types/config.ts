@@ -51,11 +51,32 @@ export interface CoreModelConfig {
 	temperature?: number;
 }
 
+/** One MCP server a host supplies for a single session (the ACP session/new
+ *  `mcpServers` item shape). */
+export interface SessionMcpServer {
+	name: string;
+	type?: "http" | "stdio";
+	url?: string;
+	command?: string;
+	args?: string[];
+	cwd?: string;
+	env?: Record<string, string>;
+	headers?: Record<string, string>;
+	disabled?: boolean;
+}
+
 export interface CoreRuntimeFeatures {
 	enableTools: boolean;
 	enableSpawnAgent: boolean;
 	enableAgentTeams: boolean;
 	disableMcpSettingsTools?: boolean;
+	/**
+	 * MCP servers the host supplies for this session, in place of the settings
+	 * file. `undefined` keeps the settings-file behaviour; an array (even an
+	 * empty one) means these are the session's servers and the settings file is
+	 * not read.
+	 */
+	sessionMcpServers?: SessionMcpServer[];
 	mcpApps?: boolean;
 	yolo?: boolean;
 }

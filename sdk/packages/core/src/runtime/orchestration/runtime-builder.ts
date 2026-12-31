@@ -25,6 +25,7 @@ import {
 	hasMcpSettingsFile,
 	InMemoryMcpManager,
 	type McpAppsRuntime,
+	type McpServerRegistration,
 	type McpToolDescriptor,
 	registerMcpServersFromSettingsFile,
 	resolveDefaultMcpSettingsPath,
@@ -57,7 +58,7 @@ import {
 	resolveDisabledToolNames,
 } from "../../services/global-settings";
 import { createLocalTeamStore } from "../../services/storage/team-store";
-import type { CoreAgentMode, CoreSessionConfig } from "../../types/config";
+import type { CoreAgentMode, CoreSessionConfig, SessionMcpServer } from "../../types/config";
 import type {
 	RuntimeBuilder,
 	RuntimeBuilderInput,
@@ -70,6 +71,45 @@ function hasConfigExtension(
 	kind: RuntimeConfigExtensionKind,
 ): boolean {
 	return hasRuntimeConfigExtension(extensions, kind);
+}
+
+// Maps the host-supplied session MCP servers (ACP `mcpServers` items) to the
+// registrations the MCP manager takes. Invalid items are skipped.
+function toMcpServerRegistrations(
+	servers: ReadonlyArray<SessionMcpServer>,
+): McpServerRegistration[] {
+	const out: McpServerRegistration[] = [];
+	for (const server of servers) {
+		const name = typeof server?.name === "string" ? server.name.trim() : "";
+		if (!name) continue;
+		const isHttp = server.type === "http" || (server.type === undefined && typeof server.url === "string");
+		if (isHttp) {
+			if (typeof server.url !== "string" || !server.url.trim()) continue;
+			out.push({
+				name,
+				transport: {
+					type: "streamableHttp",
+					url: server.url,
+					...(server.headers ? { headers: server.headers } : {}),
+				},
+				...(server.disabled === true ? { disabled: true } : {}),
+			});
+			continue;
+		}
+		if (typeof server.command !== "string" || !server.command.trim()) continue;
+		out.push({
+			name,
+			transport: {
+				type: "stdio",
+				command: server.command,
+				...(server.args ? { args: server.args } : {}),
+				...(server.cwd ? { cwd: server.cwd } : {}),
+				...(server.env ? { env: server.env } : {}),
+			},
+			...(server.disabled === true ? { disabled: true } : {}),
+		});
+	}
+	return out;
 }
 
 function isToolEnabledByPolicies(
@@ -215,6 +255,7 @@ async function loadConfiguredMcpTools(options: {
 	toolPolicies?: CoreSessionConfig["toolPolicies"];
 	disabledToolNames?: ReadonlySet<string>;
 	agentPluginServers?: ReadonlyArray<AgentPluginPackageMcpServer>;
+	sessionServers?: ReadonlyArray<McpServerRegistration>;
 }): Promise<{
 	tools: AgentTool[];
 	mcpApps?: McpAppsRuntime;
@@ -223,7 +264,11 @@ async function loadConfiguredMcpTools(options: {
 	const settingsPath = resolveDefaultMcpSettingsPath();
 	const hasSettings =
 		options.includeSettings && hasMcpSettingsFile({ filePath: settingsPath });
-	if (!hasSettings && !options.agentPluginServers?.length) {
+	if (
+		!hasSettings &&
+		!options.agentPluginServers?.length &&
+		!options.sessionServers?.length
+	) {
 		return { tools: [] };
 	}
 
@@ -276,6 +321,27 @@ async function loadConfiguredMcpTools(options: {
 			const message = error instanceof Error ? error.message : String(error);
 			options.logger?.log(
 				`[agent-plugins] Failed to register MCP server '${registration.name}', skipping: ${message}`,
+				{ severity: "error" },
+			);
+		}
+	}
+
+	for (const sessionServer of options.sessionServers ?? []) {
+		if (registeredNames.has(sessionServer.name)) {
+			options.logger?.log(
+				`[mcp] Session MCP server '${sessionServer.name}' conflicts with an existing server and was skipped.`,
+				{ severity: "error" },
+			);
+			continue;
+		}
+		try {
+			await manager.registerServer(sessionServer);
+			registrations.push(sessionServer);
+			registeredNames.add(sessionServer.name);
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			options.logger?.log(
+				`[mcp] Failed to register session MCP server '${sessionServer.name}', skipping: ${message}`,
 				{ severity: "error" },
 			);
 		}
@@ -615,17 +681,26 @@ export class DefaultRuntimeBuilder implements RuntimeBuilder {
 			const agentPluginMcpServers = pluginsEnabled
 				? input.agentPluginMcpServers
 				: undefined;
+			// A host-supplied list replaces the settings file: `undefined` keeps
+			// the settings-file behaviour, an array (even empty) means these are
+			// the session's servers.
+			const sessionMcpServers = config.sessionMcpServers
+				? toMcpServerRegistrations(config.sessionMcpServers)
+				: undefined;
 			if (
 				!normalized.disableMcpSettingsTools ||
-				agentPluginMcpServers?.length
+				agentPluginMcpServers?.length ||
+				sessionMcpServers !== undefined
 			) {
 				const mcpRuntime = await loadConfiguredMcpTools({
 					logger: config.logger,
-					includeSettings: !normalized.disableMcpSettingsTools,
+					includeSettings:
+						!normalized.disableMcpSettingsTools && sessionMcpServers === undefined,
 					mcpApps: normalized.mcpApps,
 					toolPolicies: effectiveToolPolicies,
 					disabledToolNames: globallyDisabledToolNames,
 					agentPluginServers: agentPluginMcpServers,
+					sessionServers: sessionMcpServers,
 				});
 				tools.push(...mcpRuntime.tools);
 				mcpShutdown = mcpRuntime.shutdown;
