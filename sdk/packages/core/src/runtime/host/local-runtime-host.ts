@@ -1141,6 +1141,17 @@ export class LocalRuntimeHost implements RuntimeHost {
 		if (resumedArtifacts) {
 			await this.refreshActiveSessionGitMetadata(active, bootstrap.gitState);
 		}
+		// A resumed session started on a different provider (the host set
+		// CLINE_PROVIDER): record it, so the next load resumes on it too.
+		if (resumedArtifacts && resumedArtifacts.manifest.provider !== active.config.providerId) {
+			await this.mutateSessionManifest(active, async (latest) => {
+				await this.invoke<void>("updateSessionModelSelection", {
+					sessionId,
+					provider: active.config.providerId,
+				});
+				latest.provider = active.config.providerId;
+			});
+		}
 		// Sessions seeded with history (mode-switch restarts, forks, missing-
 		// session recovery) must be durable immediately. Lazy persistence
 		// otherwise keeps the seed memory-only until the first completed turn,
