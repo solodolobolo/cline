@@ -115,7 +115,7 @@ import {
 	SessionSource,
 	type SessionStatus,
 } from "../../types/common";
-import type { CoreSessionConfig } from "../../types/config";
+import type { CoreSessionConfig, SessionMcpServer } from "../../types/config";
 import type { CoreSessionEvent } from "../../types/events";
 import type { ActiveSession, PreparedTurnInput } from "../../types/session";
 import type { SessionRecord } from "../../types/sessions";
@@ -786,6 +786,10 @@ export class LocalRuntimeHost implements RuntimeHost {
 				{
 					...(resumedArtifacts?.manifest.metadata ?? {}),
 					...(startInput.sessionMetadata ?? {}),
+					// The session's MCP servers, so a resumed session keeps them.
+					...(startInput.config.sessionMcpServers !== undefined
+						? { mcpServers: startInput.config.sessionMcpServers }
+						: {}),
 				},
 				bootstrap.gitState,
 			),
@@ -797,6 +801,13 @@ export class LocalRuntimeHost implements RuntimeHost {
 		);
 		if (!resumedArtifacts) manifest.metadata = initialSessionMetadata;
 		let runtime: Awaited<ReturnType<typeof this.runtimeBuilder.build>>;
+		if (
+			bootstrap.config.sessionMcpServers === undefined &&
+			Array.isArray(resumedArtifacts?.manifest.metadata?.mcpServers)
+		) {
+			bootstrap.config.sessionMcpServers = resumedArtifacts.manifest
+				.metadata.mcpServers as SessionMcpServer[];
+		}
 		try {
 			runtime = await this.runtimeBuilder.build({
 				...bootstrap.runtimeBuilderInput,
