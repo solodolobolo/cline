@@ -880,6 +880,15 @@ export async function runCli(): Promise<void> {
 	// ACP mode: mutually exclusive with interactive/piped modes.
 	// Enters the Agent Client Protocol stdio transport and never falls through.
 	if (args.acpMode) {
+		// Honor --data-dir / CLINE_SANDBOX=1 in ACP mode too: point the CLI's
+		// state (sessions, db, provider settings, hooks) at the chosen dir so
+		// an ACP child can be given its own isolated state.
+		configureSandboxEnvironment({
+			enabled:
+				!!args.dataDir || process.env.CLINE_SANDBOX?.trim() === "1",
+			cwd: args.cwd ?? process.cwd(),
+			explicitDir: args.dataDir,
+		});
 		const { runAcpMode } = await import("./acp/index");
 		// Only an explicit `--auto-approve true` (or `--yolo`) enables
 		// auto-approval in ACP mode; We do not respect the default to
