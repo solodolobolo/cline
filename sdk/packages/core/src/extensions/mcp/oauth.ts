@@ -298,10 +298,18 @@ export function createMcpOAuthProviderContext(
 				},
 			);
 		} catch (error) {
+			// A session-scoped registration (the ACP session's mcpServers, or an
+			// agent-plugin server) is not in the settings file, so the OAuth
+			// state patch cannot find it ("Unknown MCP server: <name>"). That
+			// is not an error: the server still needs a working in-memory
+			// provider context, like the file-less programmatic case below.
+			const unknownServer =
+				error instanceof Error &&
+				error.message === `Unknown MCP server: ${options.serverName}`;
 			if (
 				options.signal?.aborted ||
 				options.expectedTransport ||
-				options.settingsPath ||
+				(options.settingsPath && !unknownServer) ||
 				error instanceof McpOAuthClientChangedError
 			) {
 				throw error;

@@ -11,6 +11,7 @@ import { withSessionHistoryOriginMetadata } from "../session/history-origin";
 import { makeSubSessionId } from "../session/models/session-graph";
 import type { SessionRow } from "../session/models/session-row";
 import {
+	buildManifestFromRow,
 	buildMessagesFilePayload,
 	deriveTitleFromPrompt,
 	resolveMessagesFileContext,
@@ -464,5 +465,26 @@ describe("withLatestAssistantTurnMetadata", () => {
 			cacheWriteTokens: 3,
 			totalCost: 3,
 		});
+	});
+});
+
+describe("buildManifestFromRow", () => {
+	it("never writes the session's mcpServers into the manifest", () => {
+		const row = createSessionRow({
+			metadata: {
+				...withSessionHistoryOriginMetadata(undefined, {
+					mode: "user",
+					version: "3.99.0",
+				}),
+				mode: "plan",
+				mcpServers: [
+					{ name: "dev-tools", type: "http", url: "http://127.0.0.1:8790/mcp", headers: { Authorization: "Bearer secret" } },
+				],
+			},
+		});
+		const manifest = buildManifestFromRow(row);
+		expect(manifest.metadata?.mcpServers).toBeUndefined();
+		// the harmless keys stay
+		expect(manifest.metadata?.mode).toBe("plan");
 	});
 });

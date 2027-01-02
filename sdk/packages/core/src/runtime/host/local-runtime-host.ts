@@ -781,10 +781,20 @@ export class LocalRuntimeHost implements RuntimeHost {
 				await this.persistSessionMetadata(sessionId, () => metadata);
 			},
 		});
+		// The session row (the DB) is the source of truth for the metadata on a
+		// resume: it carries the keys that must not live in the manifest (the
+		// session's mcpServers — they hold API keys — and the host-set mode).
+		// The manifest's copy is only a fallback.
+		const resumedRowMetadata = resumedArtifacts
+			? ((await this.getRow(sessionId))?.metadata as
+					| Record<string, unknown>
+					| undefined)
+			: undefined;
 		const initialSessionMetadata = withSessionHistoryOriginMetadata(
 			withSessionGitMetadata(
 				{
 					...(resumedArtifacts?.manifest.metadata ?? {}),
+					...(resumedRowMetadata ?? {}),
 					...(startInput.sessionMetadata ?? {}),
 				},
 				bootstrap.gitState,
@@ -2544,13 +2554,26 @@ export class LocalRuntimeHost implements RuntimeHost {
 		) => Record<string, unknown> | undefined,
 	): Promise<void> {
 		const session = this.sessions.get(sessionId);
+		// The DB row is the source of truth for the session metadata: it can
+		// carry keys the manifest does not (e.g. the session's mcpServers — the
+		// manifest is not allowed to hold them, they carry API keys — or a
+		// host-set mode). Seeding `current` from the manifest alone would drop
+		// every DB-only key on the next metadata write (turn end, checkpoint,
+		// git refresh). Merge: the manifest's keys, then the row's on top.
+		const rowMetadata = (await this.getRow(sessionId))?.metadata as
+			| Record<string, unknown>
+			| undefined;
 		const currentManifest =
 			(await this.invokeOptionalValue<SessionManifest>(
 				"readSessionManifest",
 				sessionId,
 			)) ?? session?.artifacts?.manifest;
+		const current = {
+			...(currentManifest?.metadata ?? {}),
+			...(rowMetadata ?? {}),
+		};
 		const metadata = resolveMetadata(
-			currentManifest?.metadata as Record<string, unknown> | undefined,
+			Object.keys(current).length > 0 ? current : undefined,
 		);
 		if (!session?.artifacts) {
 			return;

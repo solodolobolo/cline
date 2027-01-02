@@ -2756,6 +2756,95 @@ describe("LocalRuntimeHost", () => {
 		);
 	});
 
+	it("keeps DB-only metadata keys (mode, mcpServers) when persisting", async () => {
+		const sessionId = "sess-db-only-metadata";
+		let storedManifest: SessionManifest = createManifest(sessionId);
+		// The session row (DB) holds the keys the manifest must not: the
+		// session's mcpServers (they carry API keys) and the host-set mode.
+		const rowMetadata = {
+			mode: "plan",
+			mcpServers: [{ name: "dev-tools", type: "http", url: "http://127.0.0.1:8790/mcp" }],
+		};
+		const createRootSessionWithArtifacts = vi.fn().mockResolvedValue({
+			manifestPath: "/tmp/manifest-db-only.json",
+			messagesPath: "/tmp/messages-db-only.json",
+			manifest: { ...storedManifest },
+		});
+		const persistSessionMessages = vi.fn();
+		const updateSession = vi.fn().mockImplementation(async (input) => {
+			storedManifest = { ...storedManifest, metadata: input.metadata };
+			return { updated: true };
+		});
+		const updateSessionStatus = vi.fn().mockResolvedValue({
+			updated: true,
+			endedAt: "2026-01-01T00:00:05.000Z",
+		});
+		const readSessionManifest = vi.fn().mockImplementation(() => storedManifest);
+		const writeSessionManifest = vi
+			.fn()
+			.mockImplementation((_path, manifest) => {
+				storedManifest = manifest;
+			});
+		const sessionService = {
+			ensureSessionsDir: vi.fn().mockReturnValue("/tmp/sessions"),
+			createRootSessionWithArtifacts,
+			persistSessionMessages,
+			updateSession,
+			updateSessionStatus,
+			readSessionManifest,
+			writeSessionManifest,
+			listSessions: vi.fn().mockResolvedValue([
+				{ sessionId, metadata: rowMetadata },
+			]),
+			deleteSession: vi.fn().mockResolvedValue({ deleted: true }),
+		};
+		const runtimeBuilder = {
+			build: vi.fn().mockReturnValue({
+				tools: [],
+				shutdown: vi.fn(),
+			}),
+		};
+		const agent = {
+			run: vi.fn().mockResolvedValue(
+				createResult({
+					usage: { inputTokens: 3, outputTokens: 4, totalCost: 0.42 },
+					messages: [{ role: "user", content: [{ type: "text", text: "hello" }] }],
+				}),
+			),
+			continue: vi.fn(),
+			abort: vi.fn(),
+			subscribeEvents: vi.fn().mockReturnValue(() => {}),
+			canStartRun: vi.fn().mockReturnValue(true),
+			getAgentId: vi.fn().mockReturnValue("agent-db-only"),
+			getConversationId: vi.fn().mockReturnValue("conv-db-only"),
+			shutdown: vi.fn().mockResolvedValue(undefined),
+			getMessages: vi.fn().mockReturnValue([]),
+			messages: [],
+		};
+		const manager = new RuntimeHostUnderTest({
+			distinctId,
+			sessionService: sessionService as never,
+			runtimeBuilder,
+			createAgent: () => agent as never,
+		});
+
+		await manager.startSession(
+			normalizeStartInput({
+				config: createConfig({ sessionId }),
+				prompt: "hello",
+				interactive: false,
+			}),
+		);
+
+		const persisted = updateSession.mock.calls[0]?.[0]?.metadata as Record<
+			string,
+			unknown
+		>;
+		expect(persisted?.mode).toBe("plan");
+		expect(persisted?.mcpServers).toEqual(rowMetadata.mcpServers);
+	});
+
+
 	it("does not install checkpoint hooks when checkpoint.enabled is not set in config", async () => {
 		const sessionId = "sess-checkpoint-default-off";
 		const manifest = createManifest(sessionId);

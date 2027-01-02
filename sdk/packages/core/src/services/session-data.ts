@@ -411,9 +411,21 @@ export function buildManifestFromRow(
 		enable_spawn: row.enableSpawn,
 		enable_teams: row.enableTeams,
 		prompt: row.prompt ?? undefined,
-		metadata: overrides?.metadata ?? row.metadata ?? undefined,
+		// The manifest is an agent-readable file: never carry the session's
+		// mcpServers (their headers/env hold API keys — session row only).
+		metadata: withoutManifestSecrets(
+			overrides?.metadata ?? row.metadata ?? undefined,
+		),
 		messages_path: row.messagesPath ?? undefined,
 	});
+}
+
+function withoutManifestSecrets(
+	metadata: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+	if (!metadata || !("mcpServers" in metadata)) return metadata;
+	const { mcpServers: _mcpServers, ...rest } = metadata;
+	return rest;
 }
 
 export async function withOccRetry<TFetch, TResult>(

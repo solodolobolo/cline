@@ -631,7 +631,7 @@ process.stdin.on("data", (chunk) => {
 		}
 	});
 
-	it("uses sessionMcpServers in place of the settings file, and an empty list disables MCP", async () => {
+	it("uses sessionMcpServers in place of the settings file, and an empty list keeps the settings file", async () => {
 		const tempRoot = mkdtempSync(join(tmpdir(), "runtime-builder-session-mcp-"));
 		tempDirs.push(tempRoot);
 		const serverPath = join(tempRoot, "mock-mcp-server.js");
@@ -700,12 +700,15 @@ process.stdin.on("data", (chunk) => {
 			expect(names).not.toContain("settings-mock__echo");
 			await withSession.shutdown("test");
 
-			// An empty session list means no MCP at all (no settings fallback).
+			// An empty session list means "no session servers" — the settings
+			// file still applies (the ACP session/new schema requires
+			// mcpServers, so a host with nothing to add can only send []).
 			const withoutSession = await new DefaultRuntimeBuilder().build({
 				config: makeBaseConfig({ sessionMcpServers: [] }),
 			});
 			const emptyNames = withoutSession.tools.map((tool) => tool.name);
-			expect(emptyNames.some((name) => name.endsWith("__echo"))).toBe(false);
+			expect(emptyNames).toContain("settings-mock__echo");
+			expect(emptyNames).not.toContain("session-mock__echo");
 			await withoutSession.shutdown("test");
 		} finally {
 			process.env.CLINE_MCP_SETTINGS_PATH = previousSettingsPath;
