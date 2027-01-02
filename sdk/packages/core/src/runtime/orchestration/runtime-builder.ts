@@ -682,11 +682,15 @@ export class DefaultRuntimeBuilder implements RuntimeBuilder {
 				? input.agentPluginMcpServers
 				: undefined;
 			// A host-supplied list replaces the settings file: `undefined` keeps
-			// the settings-file behaviour, an array (even empty) means these are
-			// the session's servers.
-			const sessionMcpServers = config.sessionMcpServers
-				? toMcpServerRegistrations(config.sessionMcpServers)
-				: undefined;
+			// the settings-file behaviour. An EMPTY list means "no session
+			// servers" and keeps the settings-file behaviour too — the ACP
+			// session/new schema requires mcpServers, so a host with nothing to
+			// add can only send [], and that must not hide the settings-file
+			// servers.
+			const sessionMcpServers =
+				Array.isArray(config.sessionMcpServers) && config.sessionMcpServers.length > 0
+					? toMcpServerRegistrations(config.sessionMcpServers)
+					: undefined;
 			if (
 				!normalized.disableMcpSettingsTools ||
 				agentPluginMcpServers?.length ||
