@@ -197,7 +197,10 @@ export class AcpAgent implements Agent {
 
 		const sessionId = randomSessionId();
 
-		const defaultMode = "act";
+		// CLINE_MODE lets a host start a session in a specific mode (e.g. the
+		// Dispatch bridge resuming a plan-mode session) — the same idea as
+		// CLINE_MODEL for the model. Unknown values fall back to act.
+		const defaultMode = resolveDefaultMode();
 		const providerId =
 			process.env.CLINE_PROVIDER ?? this.authResult?.providerId ?? "cline";
 
@@ -285,7 +288,10 @@ export class AcpAgent implements Agent {
 					id: params.sessionId,
 					cwd: params.cwd,
 					mcpServers: params.mcpServers,
-					currentMode: "act",
+					// The CLI does not persist the mode; CLINE_MODE lets the host
+					// (the Dispatch bridge) resume a session in the mode it was
+					// left in.
+					currentMode: resolveDefaultMode(),
 					currentProviderId: providerId,
 					currentModelId: await resolveDefaultModelId(
 						providerId,
@@ -895,6 +901,16 @@ export class AcpAgent implements Agent {
 			},
 		};
 	}
+}
+
+// The default session mode: CLINE_MODE ("plan" | "act") when it names a valid
+// mode, else the historical default "act". Mirrors CLINE_MODEL: a host that
+// resumes a session can pass the mode the session was left in, because the ACP
+// session mode is in-memory only and a fresh connection would otherwise always
+// start as act.
+function resolveDefaultMode(): "plan" | "act" {
+	const raw = process.env.CLINE_MODE?.trim().toLowerCase();
+	return raw === "plan" || raw === "act" ? raw : "act";
 }
 
 async function resolveDefaultModelId(

@@ -40,6 +40,18 @@ export type { PersistedSessionUpdateInput, SessionPersistenceAdapter };
 
 const OCC_MAX_RETRIES = 4;
 
+// Keys that must never be written into the session manifest file: the
+// session's mcpServers carry headers/env with API keys, and the manifest is a
+// file in the agent-readable data dir. They live in the session row's
+// metadata_json (the DB) only.
+function withoutManifestSecrets(
+	metadata: Record<string, unknown>,
+): Record<string, unknown> {
+	if (!("mcpServers" in metadata)) return metadata;
+	const { mcpServers: _mcpServers, ...rest } = metadata;
+	return rest;
+}
+
 export class UnifiedSessionPersistenceService {
 	private readonly manifestStore: SessionManifestStore;
 	private readonly teamChildren: TeamChildSessionManager;
@@ -290,10 +302,11 @@ export class UnifiedSessionPersistenceService {
 				if (input.prompt !== undefined) {
 					manifest.prompt = input.prompt ?? undefined;
 				}
-				const manifestMeta =
+				const manifestMeta = withoutManifestSecrets(
 					input.metadata !== undefined
 						? (sanitizeMetadata(input.metadata) ?? {})
-						: (sanitizeMetadata(manifest.metadata) ?? {});
+						: (sanitizeMetadata(manifest.metadata) ?? {}),
+				);
 				if (nextTitle) manifestMeta.title = nextTitle;
 				manifest.metadata =
 					Object.keys(manifestMeta).length > 0
@@ -502,7 +515,9 @@ export class UnifiedSessionPersistenceService {
 				status: "failed",
 				endedAt: detectedAt,
 				exitCode: 1,
-				metadata: nextMetadata,
+				// Rebuilt from the DB row: keep the manifest free of the
+				// session's mcpServers (they carry API keys — DB only).
+				metadata: withoutManifestSecrets(nextMetadata),
 			});
 			const { path: manifestPath } = this.manifestStore.readManifestFile(
 				latest.sessionId,

@@ -178,4 +178,59 @@ describe("AcpAgent mode changes", () => {
 		} as never);
 		expect(manager.start.mock.calls[0]?.[0].config.mode).toBe("plan");
 	});
+
+	it("CLINE_MODE starts a new session in that mode", async () => {
+		process.env.CLINE_MODE = "plan";
+		const manager = makeManager("core-1");
+		mocks.createCliCore.mockImplementation(async () => manager);
+
+		const { AcpAgent } = await import("./acpAgent");
+		const agent = new AcpAgent(makeConn() as never);
+		const res = await agent.newSession({ cwd: "/tmp", mcpServers: [] } as never);
+
+		expect(
+			(res.modes as { currentModeId?: string } | undefined)?.currentModeId,
+		).toBe("plan");
+
+		await agent.prompt({
+			sessionId: res.sessionId,
+			prompt: [{ type: "text", text: "plan this" }],
+		} as never);
+		expect(manager.start.mock.calls[0]?.[0].config.mode).toBe("plan");
+		delete process.env.CLINE_MODE;
+	});
+
+	it("CLINE_MODE restores the mode on session/load (a fresh connection)", async () => {
+		process.env.CLINE_MODE = "plan";
+		const manager = makeManager("core-1");
+		mocks.createCliCore.mockImplementation(async () => manager);
+
+		const { AcpAgent } = await import("./acpAgent");
+		const agent = new AcpAgent(makeConn() as never);
+		const res = await agent.loadSession({
+			sessionId: "acp-session-1",
+			cwd: "/tmp",
+			mcpServers: [],
+		} as never);
+
+		expect(
+			(res.modes as { currentModeId?: string } | undefined)?.currentModeId,
+		).toBe("plan");
+		delete process.env.CLINE_MODE;
+	});
+
+	it("an unknown CLINE_MODE falls back to act", async () => {
+		process.env.CLINE_MODE = "bogus";
+		const manager = makeManager("core-1");
+		mocks.createCliCore.mockImplementation(async () => manager);
+
+		const { AcpAgent } = await import("./acpAgent");
+		const agent = new AcpAgent(makeConn() as never);
+		const res = await agent.newSession({ cwd: "/tmp", mcpServers: [] } as never);
+
+		expect(
+			(res.modes as { currentModeId?: string } | undefined)?.currentModeId,
+		).toBe("act");
+		delete process.env.CLINE_MODE;
+	});
 });

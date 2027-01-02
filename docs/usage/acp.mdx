@@ -131,6 +131,14 @@ Set these under `env` in the client's agent server config to preconfigure the ag
 | `CLINE_API_KEY` | Authenticate with an API key instead of interactive sign-in |
 | `CLINE_PROVIDER` | Pin the provider (disables provider switching in the client) |
 | `CLINE_MODEL` | Default model for new sessions |
+| `CLINE_MODE` | Default session mode for `session/new` and `session/load` — `plan` or `act` (default `act`). The ACP session mode is in-memory, so a host that resumes a session passes the mode it was left in here. |
+
+<Note>
+`CLINE_MODE` is read from the CLI child's environment, so it also applies to
+anything launched from that environment — including test runs started from
+inside an ACP session. The `AcpAgent` mode tests assert the default `act`
+behaviour, so run them with `CLINE_MODE` unset (e.g. `env -u CLINE_MODE`).
+</Note>
 
 ## Next Steps
 
